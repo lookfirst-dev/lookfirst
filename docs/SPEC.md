@@ -110,6 +110,7 @@ A fork is compared with its parent first, then an official project, then the mos
   - It sends package names and versions to osv.dev. Every report says so, with the count.
 - **GuardDog** (Apache-2.0, tested with 3.2.0), for code patterns malware uses, with `--output-format=json`:
   - `guarddog npm|pypi|github_action scan <dir>`, on a package's files, or on a repo or folder that is itself a package or a GitHub Action. Scanning a folder sends nothing anywhere.
+  - Since 0.3.1 the folder holds only the files GuardDog's rules read (code, `package.json`, `setup.py` and the like), hard-linked from the target, never as symbolic links. On a big project it gets at most 1,000 files per run and up to 3 runs at once (one per two processor cores): install files first, then the project's own code, shallowest first, and tests, examples, docs and dependency folders last. The report says how many it left out.
   - Version 3.2 reports "risks", each with its own severity. On 8 popular PyPI packages, 5 had a "high" risk, mostly in tests and examples (9 Nov 2026).
   - `guarddog pypi verify requirements.txt` isn't run: it downloads and scans every dependency, which takes minutes, and osv-scanner's malware data already covers known-bad dependencies.
   - Its npm scan did not flag a `postinstall` that pipes curl into bash, so section 5's own rules must cover lifecycle scripts.
