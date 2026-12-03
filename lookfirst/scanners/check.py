@@ -14,9 +14,10 @@ How their results count (M4 decisions, docs/PLAN-v0.1.md):
 from __future__ import annotations
 
 import re
+import tempfile
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from lookfirst.core.textsafe import one_line
@@ -105,14 +106,22 @@ def run_package_check(target: ResolvedTarget) -> PackageOutcome:
     gd_exe = base.locate("guarddog")
     ecosystems = guarddog.ecosystems_for(target)
     lookup = _package_lookup(target)
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    code: guarddog.CodeFiles | None = None
+    with (
+        tempfile.TemporaryDirectory(prefix="lookfirst-guarddog-") as scratch,
+        ThreadPoolExecutor(max_workers=2 + len(ecosystems) * guarddog.runs()) as pool,
+    ):
         folder_job = pool.submit(osv.scan, osv_exe, root) if osv_exe else None
         lookup_job = pool.submit(osv.scan_package, osv_exe, *lookup) if osv_exe and lookup else None
-        gd_jobs = (
-            {eco: pool.submit(guarddog.scan, gd_exe, eco, root) for eco in ecosystems}
-            if gd_exe
-            else {}
-        )
+        gd_jobs: list[Future] = []
+        if gd_exe and ecosystems:
+            code = guarddog.code_files(root, later=elsewhere)
+            folders = guarddog.link_files(root, code.picked, Path(scratch)) if code.picked else []
+            gd_jobs = [
+                pool.submit(guarddog.scan, gd_exe, eco, folder)
+                for eco in ecosystems
+                for folder in folders
+            ]
         osv_version = base.tool_version(osv_exe) if osv_exe else None
         gd_version = base.tool_version(gd_exe) if gd_exe and ecosystems else None
 
@@ -125,8 +134,8 @@ def run_package_check(target: ResolvedTarget) -> PackageOutcome:
     if ecosystems and gd_exe is None:
         out.gaps.append(_gap(GUARDDOG_WHAT, "GuardDog isn't installed", guarddog.INSTALL_HINT))
         out.tools.append(ToolRun(name=GUARDDOG, status="not_installed"))
-    elif ecosystems:
-        _guarddog_results(out, gd_jobs, gd_version)
+    elif ecosystems and code is not None:
+        _guarddog_results(out, gd_jobs, gd_version, code)
     return out
 
 
@@ -379,28 +388,53 @@ def _advisory_evidence(a: osv.Advisory) -> Evidence:
     return Evidence(type="url", ref=a.url, data=data)
 
 
-def _guarddog_results(out: PackageOutcome, jobs: dict[str, Future], version: str | None) -> None:
+def _guarddog_results(
+    out: PackageOutcome, jobs: list[Future], version: str | None, code: guarddog.CodeFiles
+) -> None:
+    if not jobs:
+        out.tools.append(
+            ToolRun(
+                name=GUARDDOG,
+                version=version,
+                status="nothing_to_scan",
+                detail="found no code files it reads",
+            )
+        )
+        return
     risks: dict[tuple[str, str, int | None], guarddog.Risk] = {}
     failures = []
-    for job in jobs.values():
+    for job in jobs:
         try:
             for r in job.result():
                 risks.setdefault((r.rule, r.path, r.line), r)
         except ToolFailed as exc:
             failures.append(str(exc))
     if failures:
-        out.gaps.append(_gap(GUARDDOG_WHAT, f"GuardDog {failures[0]}"))
+        part = " on part of the code" if len(failures) < len(jobs) else ""
+        out.gaps.append(_gap(GUARDDOG_WHAT, f"GuardDog {failures[0]}{part}"))
     if len(failures) == len(jobs):
         out.tools.append(
             ToolRun(name=GUARDDOG, version=version, status="failed", detail=failures[0])
         )
         return
     out.ran = True
-    out.tools.append(
-        ToolRun(
-            name=GUARDDOG, version=version, status="ran", detail="read the code on this computer"
+    read = len(code.picked)
+    total = f"at least {code.total:,}" if code.walk_stopped else f"{code.total:,}"
+    if code.left_out or code.walk_stopped:
+        out.gaps.append(
+            _gap(
+                GUARDDOG_WHAT,
+                f"there were too many code files to read in time, so GuardDog read "
+                f"{read:,} of {total}: install files and the project's own code first, "
+                "tests, examples and docs last",
+            )
         )
+    detail = (
+        f"read {read:,} of {total} code files on this computer"
+        if code.left_out or code.walk_stopped
+        else "read the code on this computer"
     )
+    out.tools.append(ToolRun(name=GUARDDOG, version=version, status="ran", detail=detail))
     found = list(risks.values())
     main = [r for r in found if not elsewhere(r.path)]
     other = [r for r in found if elsewhere(r.path)]

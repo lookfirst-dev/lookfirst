@@ -99,6 +99,7 @@ For an agent, `lookfirst mcp` is the MCP server, and `lookfirst hook` is the Cla
 - **macOS-only behaviour in the sandbox.** The sandbox is a Linux container, so tricks such as fake macOS password dialogs don't run there. They're still caught when they appear in the scripts lookfirst reads.
 - **Windows,** browser extensions and Mac app bundles.
 - **Projects outside GitHub are only partly checked.** A folder, one-liner or package whose source isn't on GitHub gets every other check, but isn't compared with popular projects.
+- **Very big projects are only partly read.** A GitHub repo too big to download whole (such as node or next.js) is read in part: the top folder, agent settings, package files and install scripts, and the report says how to check a clone instead. On a project with thousands of code files, GuardDog reads install files and the main code first, and tests, examples and docs last. Either way, the report says how much was left out.
 
 ## Threat model in brief
 
