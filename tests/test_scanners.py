@@ -389,15 +389,188 @@ def test_guarddog_patterns_are_worth_knowing_at_most(fake_tools, tmp_path: Path)
     first = finding.evidence[0]
     assert (first.ref, first.line) == ("setup.py", 10)
     assert first.data["what"] == "The code downloads a file and runs it"  # GuardDog said "high"
-    assert ["guarddog", "pypi", "scan", str(tmp_path), "--output-format=json"] in [
-        [tool, *args] for tool, args in fake_tools.calls
+    (scan,) = [args for tool, args in fake_tools.calls if args[1:2] == ["scan"]]
+    assert scan[0] == "pypi" and scan[3] == "--output-format=json"
+    assert outcome.tools[-1].detail == "read the code on this computer"
+
+
+def files_guarddog_saw(fake_tools, output: str = "guarddog_clean.json") -> list[list[str]]:
+    """Answer every GuardDog scan with output, and note the files in each folder it got."""
+    seen: list[list[str]] = []
+
+    def answer(args: list[str]) -> object:
+        scanned = Path(args[2])
+        seen.append(
+            sorted(p.relative_to(scanned).as_posix() for p in scanned.rglob("*") if p.is_file())
+        )
+        return guarddog_output(output)
+
+    fake_tools.handlers["guarddog"] = answer
+    return seen
+
+
+def test_guarddog_gets_only_the_files_its_rules_read(fake_tools, tmp_path: Path) -> None:
+    outside = tmp_path / "outside.py"
+    outside.write_text("secret = 1\n")
+    target = tmp_path / "repo"
+    for rel in (
+        "setup.py",
+        "README.md",
+        "logo.png",
+        "locale/fr.po",
+        "src/pkg/core.py",
+        "src/pkg/core.cpp",
+        "tests/test_core.py",
+        "scripts/install.sh",
+        ".git/hooks/pre-commit.sh",
+    ):
+        (target / rel).parent.mkdir(parents=True, exist_ok=True)
+        (target / rel).write_text("x\n")
+    (target / "linked.py").symlink_to(outside)
+    (target / "linked_dir").symlink_to(tmp_path)
+    seen = files_guarddog_saw(fake_tools)
+    outcome = run_package_check(folder(target))
+    assert seen == [["scripts/install.sh", "setup.py", "src/pkg/core.py", "tests/test_core.py"]]
+    assert outcome.ran and not [
+        g for g in outcome.gaps if g.what == "Code patterns that malware uses"
     ]
+
+
+def test_install_files_come_first_and_tests_last(tmp_path: Path) -> None:
+    for rel in (
+        "a/b/c/deep.py",
+        "top.py",
+        "tests/t.py",
+        "node_modules/dep/index.js",
+        "pkg/package.json",
+        "pkg/lib.js",
+        "install.sh",
+    ):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text("x\n")
+    code = guarddog.code_files(tmp_path, later=elsewhere)
+    assert code.picked == [
+        "install.sh",
+        "pkg/package.json",
+        "top.py",
+        "pkg/lib.js",
+        "a/b/c/deep.py",
+        "tests/t.py",
+        "node_modules/dep/index.js",
+    ]
+    assert (code.total, code.left_out) == (7, 0)
+
+
+def test_a_folder_with_too_much_code_is_read_in_part_and_says_so(
+    fake_tools, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(guarddog, "FILES_PER_RUN", 1)
+    monkeypatch.setattr(guarddog.os, "cpu_count", lambda: 6)  # 3 runs, so 3 files
+    for rel in ("setup.py", "pkg/a.py", "pkg/b.py", "pkg/deep/c.py", "tests/t.py"):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text("x\n")
+    seen = files_guarddog_saw(fake_tools)
+    outcome = run_package_check(folder(tmp_path))
+    assert sorted(f for run in seen for f in run) == ["pkg/a.py", "pkg/b.py", "setup.py"]
+    (gap,) = [g for g in outcome.gaps if g.what == "Code patterns that malware uses"]
+    assert gap.reason == (
+        "there were too many code files to read in time, so GuardDog read 3 of 5: install "
+        "files and the project's own code first, tests, examples and docs last"
+    )
+    assert outcome.tools[-1].detail == "read 3 of 5 code files on this computer"
+
+
+def test_guarddog_runs_on_up_to_three_folders_at_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(guarddog, "FILES_PER_RUN", 2)
+    monkeypatch.setattr(guarddog.os, "cpu_count", lambda: 8)
+    root, dest = tmp_path / "repo", tmp_path / "view"
+    files = [f"pkg/m{i}.py" for i in range(7)]
+    for rel in files:
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(rel)
+    folders = guarddog.link_files(root, files, dest)
+    assert len(folders) == guarddog.MAX_RUNS == 3
+    laid_out = sorted(p.relative_to(f).as_posix() for f in folders for p in f.rglob("*.py"))
+    assert laid_out == files  # each file once, at its own path
+    first = folders[0] / files[0]
+    assert first.read_text() == files[0]
+    assert first.stat().st_ino == (root / files[0]).stat().st_ino  # linked, not copied
+
+
+def test_guarddog_runs_once_on_a_small_folder_or_a_small_computer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    files = [f"m{i}.py" for i in range(5)]
+    for rel in files:
+        (root / rel).write_text("x\n")
+    assert len(guarddog.link_files(root, files[:1], tmp_path / "v1")) == 1
+    monkeypatch.setattr(guarddog, "FILES_PER_RUN", 1)
+    monkeypatch.setattr(guarddog.os, "cpu_count", lambda: 2)
+    assert len(guarddog.link_files(root, files, tmp_path / "v2")) == 1
+
+
+def test_files_are_copied_when_they_cant_be_linked_and_links_never_followed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A folder on another disk can't be hard-linked from the temporary folder."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "a.py").write_text("a\n")
+    (tmp_path / "secret.py").write_text("secret\n")
+    (root / "b.py").symlink_to(tmp_path / "secret.py")  # appeared after the walk
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise OSError(18, "Cross-device link")
+
+    monkeypatch.setattr(guarddog.os, "link", refuse)
+    (folder_,) = guarddog.link_files(root, ["a.py", "b.py"], tmp_path / "view")
+    assert (folder_ / "a.py").read_text() == "a\n"
+    assert (folder_ / "a.py").stat().st_ino != (root / "a.py").stat().st_ino
+    assert not (folder_ / "b.py").exists()
+
+
+def test_a_part_guarddog_doesnt_finish_is_said_and_the_rest_still_counts(
+    fake_tools, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(guarddog, "FILES_PER_RUN", 1)
+    monkeypatch.setattr(guarddog.os, "cpu_count", lambda: 8)
+    for rel in ("setup.py", "pkg/a.py"):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text("x\n")
+
+    def answer(args: list[str]) -> object:
+        if (Path(args[2]) / "setup.py").exists():
+            return guarddog_output("guarddog_probe.json")
+        raise ToolFailed("didn't finish within 20 seconds")
+
+    fake_tools.handlers["guarddog"] = answer
+    outcome = run_package_check(folder(tmp_path))
+    assert [f.id for f in outcome.findings] == ["package.code_patterns"]
+    assert outcome.gaps[-1].reason == "GuardDog didn't finish within 20 seconds on part of the code"
+    assert outcome.tools[-1].status == "ran"
+
+
+def test_a_package_without_code_files_isnt_scanned(fake_tools, tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text("[project]\nname = 'x'\n")
+    seen = files_guarddog_saw(fake_tools)
+    outcome = run_package_check(folder(tmp_path))
+    assert seen == [] and outcome.findings == []
+    assert (outcome.tools[-1].status, outcome.tools[-1].detail) == (
+        "nothing_to_scan",
+        "found no code files it reads",
+    )
 
 
 def test_guarddog_hits_in_tests_and_dev_scripts_are_only_counted(
     fake_tools, tmp_path: Path
 ) -> None:
     (tmp_path / "pyproject.toml").write_text("[project]\nname = 'x'\n")
+    (tmp_path / "yt_dlp").mkdir()
+    (tmp_path / "yt_dlp" / "__init__.py").write_text("")
     fake_tools.handlers["guarddog"] = lambda args: guarddog_output("guarddog_yt_dlp.json")
     outcome = run_package_check(folder(tmp_path))
     (finding,) = outcome.findings

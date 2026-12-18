@@ -11,7 +11,7 @@ lookfirst 0.1.0 is out:
 - **npm:** `lookfirst` 0.1.0, the pointer package from `npm/`. It installs and runs nothing.
 - **The plugin:** installs from GitHub with `/plugin marketplace add lookfirst-dev/lookfirst`, then `/plugin install lookfirst@lookfirst`.
 
-Released since: **0.1.1** (20 Nov) and **0.2.0** (23 Nov), each on PyPI and as a GitHub release; their notes are in `docs/RELEASE-NOTES-<version>.md`. The npm pointer stays at 0.1.0, since it only says how to install lookfirst.
+Released since: **0.1.1** (20 Nov), **0.2.0** (23 Nov) and **0.3.0** (28 Nov), each on PyPI and as a GitHub release; their notes are in `docs/RELEASE-NOTES-<version>.md`. The npm pointer stays at 0.1.0, since it only says how to install lookfirst.
 
 Still to do: **announce** (you). The launch checklist in `docs/KICKOFF.md` has the channels and the timing advice. For the first 48 hours, answer every issue.
 

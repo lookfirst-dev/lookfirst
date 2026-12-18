@@ -10,7 +10,10 @@ docs and dev scripts are only counted. Scanning a local folder sends nothing any
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -24,6 +27,27 @@ INSTALL_HINT = "uv tool install --python 3.12 guarddog"
 # (68 seconds of a 106-second check of microsoft/vscode). It runs alongside lookfirst's own
 # checks and stops at this limit; the report then says it didn't finish.
 TIME_LIMIT = 20  # seconds
+
+# The files GuardDog 3.2 reads. Each of its 54 rules names the files it applies to
+# (`path_include` in guarddog/analyzer/sourcecode/*.yar), and these are all of them. It
+# still walks past every other file once per rule, which took most of its time on big
+# repos: django's code files took 29 seconds in the whole folder and 5 on their own
+# (3 Dec 2026). So GuardDog gets a folder of just these files, linked, not copied.
+CODE_SUFFIXES = frozenset(
+    {".py", ".pyx", ".pyi", ".pth", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs"}
+    | {".go", ".rb", ".gemspec", ".rs", ".sh"}
+)
+CODE_NAMES = frozenset({"package.json", "setup.py", "extconf.rb", "Rakefile"})
+# GuardDog reads about 150 to 200 of those files a second, and runs well side by side:
+# angular's 3,211 code files took 16 seconds in one run and 7 in three. So the files are
+# split across up to MAX_RUNS runs at once, one per two processor cores, with at most
+# FILES_PER_RUN each. If there are more, it reads install files and the project's own
+# code first, and the report says how many it left out.
+MAX_RUNS = 3
+FILES_PER_RUN = 1_000
+_WALK_LIMIT = 100_000  # files looked at, so a huge local folder can't stall the check
+# Folders with copies of other projects' code, read after the project's own.
+_DEPENDENCY_DIRS = frozenset({"node_modules", ".venv", "venv", "site-packages", "__pycache__"})
 _RULE = re.compile(r"^[a-z0-9][a-z0-9-]{0,80}$")
 _SEVERITY_ORDER = {"high": 0, "medium": 1, "low": 2}
 
@@ -104,6 +128,92 @@ def ecosystems_for(target: ResolvedTarget) -> list[str]:
     if any(exists(root, n) for n in ("action.yml", "action.yaml")):
         found.append("github_action")
     return found
+
+
+@dataclass(frozen=True)
+class CodeFiles:
+    """The files GuardDog gets: relative POSIX paths, most important first."""
+
+    picked: list[str]
+    total: int  # how many files GuardDog could read
+    walk_stopped: bool = False  # the folder had more files than lookfirst looks at
+
+    @property
+    def left_out(self) -> int:
+        return self.total - len(self.picked)
+
+
+def _is_code(name: str) -> bool:
+    return name in CODE_NAMES or os.path.splitext(name)[1].lower() in CODE_SUFFIXES
+
+
+def _is_install_file(name: str) -> bool:
+    return name in CODE_NAMES or name.endswith((".sh", ".gemspec"))
+
+
+def code_files(root: Path, *, later: Callable[[str], bool]) -> CodeFiles:
+    """The files under root that GuardDog reads, never following links or entering .git.
+
+    Install files come first, then the rest of the project's code, shallowest first.
+    Files in the folders `later` names (tests, examples, docs) and in dependency folders
+    come last."""
+    found: list[tuple[int, int, str]] = []
+    stack, seen, stopped = [""], 0, False
+    while stack and not stopped:
+        rel = stack.pop()
+        try:
+            with os.scandir(root / rel if rel else root) as it:
+                entries = list(it)
+        except OSError:
+            continue
+        for entry in entries:
+            path = f"{rel}/{entry.name}" if rel else entry.name
+            if entry.is_dir(follow_symlinks=False):
+                if entry.name != ".git":
+                    stack.append(path)
+                continue
+            seen += 1
+            if seen > _WALK_LIMIT:
+                stopped = True
+                break
+            if not entry.is_file(follow_symlinks=False) or not _is_code(entry.name):
+                continue
+            parts = path.split("/")
+            if later(path) or any(p in _DEPENDENCY_DIRS for p in parts[:-1]):
+                rank = 2
+            else:
+                rank = 0 if _is_install_file(entry.name) else 1
+            found.append((rank, len(parts), path))
+    found.sort()
+    return CodeFiles([p for _, _, p in found[: FILES_PER_RUN * runs()]], len(found), stopped)
+
+
+def runs() -> int:
+    """How many GuardDog runs this computer can take at once."""
+    return max(1, min(MAX_RUNS, (os.cpu_count() or 2) // 2))
+
+
+def link_files(root: Path, files: list[str], dest: Path) -> list[Path]:
+    """Lay the files out in one folder per GuardDog run under dest, each keeping the
+    files' paths so GuardDog reports them as in root. Hard links where possible, else
+    copies; never symbolic links, so GuardDog can't be led outside root."""
+    count = max(1, min(runs(), -(-len(files) // FILES_PER_RUN)))
+    folders = [dest / str(i) for i in range(count)]
+    for folder in folders:
+        folder.mkdir(parents=True)
+    made: set[Path] = set(folders)
+    for i, rel in enumerate(files):
+        source, target = root / rel, folders[i % count] / rel
+        if source.is_symlink() or not source.is_file():
+            continue  # changed since the walk
+        if target.parent not in made:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            made.add(target.parent)
+        try:
+            os.link(source, target, follow_symlinks=False)
+        except OSError:
+            shutil.copyfile(source, target)
+    return folders
 
 
 def scan(executable: Path, ecosystem: str, folder: Path) -> list[Risk]:
