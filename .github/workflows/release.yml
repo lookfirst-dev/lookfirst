@@ -7,6 +7,11 @@ name: Release
 # release.yml and environment pypi, so renaming this file or the environment breaks it.
 # The pypi environment in the repo's settings can require a person to approve each run.
 #
+# Every file is published with two signed records that it was built by this workflow from
+# the tagged commit: PyPI's attestations (PEP 740), made by PyPA's publish action, and
+# GitHub's build attestation. The same files are attached to the GitHub release, so
+# anyone can check them with `gh attestation verify <file> --repo lookfirst-dev/lookfirst`.
+#
 # How to release: docs/LAUNCH.md, "Releasing a new version".
 
 on:
@@ -63,7 +68,8 @@ jobs:
       url: https://pypi.org/project/lookfirst/
     permissions:
       contents: read
-      id-token: write # only this job may ask GitHub for the identity PyPI trusts
+      id-token: write # only this job: PyPI trusts it, and the attestations are signed with it
+      attestations: write # to keep GitHub's build attestation
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -73,8 +79,25 @@ jobs:
           python-version: "3.12"
       - name: Build
         run: uv build --no-sources
-      - name: Publish
-        run: uv publish --trusted-publishing always
+      - name: Record on GitHub how the files were built
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.whl
+            dist/*.tar.gz
+      - name: Publish, with PyPI attestations
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          attestations: true
+      - name: Keep the files for the GitHub release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
 
   github-release:
     name: Make the GitHub release
@@ -87,7 +110,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Create the release from the release notes
+      - name: Get the files that went to PyPI
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - name: Create the release from the release notes, with the files
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
@@ -96,4 +124,5 @@ jobs:
             --repo "${GITHUB_REPOSITORY}" \
             --title "lookfirst ${TAG#v}" \
             --notes-file "docs/RELEASE-NOTES-${TAG#v}.md" \
-            --verify-tag
+            --verify-tag \
+            dist/*.whl dist/*.tar.gz
