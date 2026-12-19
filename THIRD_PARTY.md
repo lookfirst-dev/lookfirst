@@ -50,14 +50,26 @@ Versions are the ones in `uv.lock`. uv only installs versions published at least
 | packaging | 26.3 | Apache-2.0 OR BSD-2-Clause | Needed by pytest |
 | ruff | 0.17.2 | MIT | Lint and formatting |
 
-## GitHub Actions used in CI
+## GitHub Actions used in CI and releases
 
-Pinned to exact commits in `.github/workflows/ci.yml`.
+Pinned to exact commits in `.github/workflows/ci.yml` and `.github/workflows/release.yml`.
 
-| Action | Version | License |
-| --- | --- | --- |
-| actions/checkout | v7.0.1 | MIT |
-| astral-sh/setup-uv | v10.3.2 | MIT |
+| Action | Version | License | Used for |
+| --- | --- | --- | --- |
+| actions/checkout | v7.0.1 | MIT | CI and releases |
+| astral-sh/setup-uv | v10.3.2 | MIT | CI and releases |
+| pypa/gh-action-pypi-publish | v1.14.3 | BSD-3-Clause | Releases: uploads to PyPI with PyPI attestations (since 0.3.1) |
+| actions/attest-build-provenance | v4.2.2 | MIT | Releases: GitHub's build attestation for each file (since 0.3.1) |
+| actions/upload-artifact | v7.0.2 | MIT | Releases: passes the built files to the GitHub release job (since 0.3.1) |
+| actions/download-artifact | v8.0.2 | MIT | Releases: the same, receiving end (since 0.3.1) |
+
+## Tools used to check the project
+
+Run by hand, not bundled and not part of lookfirst.
+
+| Tool | Version | License | Used for |
+| --- | --- | --- | --- |
+| zizmor | 1.33.1 | MIT | Security check of the GitHub workflows: `uvx zizmor --offline --persona=pedantic .github/workflows/` (no findings, 18 Dec 2026) |
 
 ## Optional tools lookfirst runs as separate programs
 
