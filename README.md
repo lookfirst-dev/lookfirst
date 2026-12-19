@@ -119,6 +119,12 @@ Nothing else is sent, and there's no telemetry. Answers from GitHub are cached i
 
 lookfirst is published only at **github.com/lookfirst-dev/lookfirst** and as the **`lookfirst`** package on PyPI. The **`lookfirst`** package on npm only points here and installs nothing. A copy anywhere else, under any account or in any other package registry, isn't ours.
 
+From 0.3.1, every release's files carry signed records that this repo's release workflow built them from the tagged commit. PyPI shows them on each file's page, and the same files are attached to each GitHub release. To check a downloaded file:
+
+```bash
+gh attestation verify lookfirst-0.3.1-py3-none-any.whl --repo lookfirst-dev/lookfirst
+```
+
 ## Contributing
 
 - **Add your project's official sources** to [`lookfirst/registry/official.yaml`](https://github.com/lookfirst-dev/lookfirst/blob/main/lookfirst/registry/official.yaml) by pull request, so copies of it are easier to spot.

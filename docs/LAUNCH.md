@@ -43,7 +43,7 @@ If the hook ever let it through, the fixture's script would only create the cana
 
 1. Make the change on a branch, open a pull request, let CI pass, and merge, as for any change.
 2. On a branch, set the new version in `pyproject.toml` and `plugin/.claude-plugin/plugin.json` (and `npm/package.json` only if the pointer itself changes), run `uv lock`, and add `docs/RELEASE-NOTES-<version>.md`. Raise the last number for fixes (0.2.0 to 0.2.1) and the middle one for new features (0.2.0 to 0.3.0). Merge it.
-3. Tag `main` with `v<version>` and push the tag. The Release workflow starts. In the repo's Actions tab, open the "Release" run; when it reaches "Build and publish to PyPI", click **Review deployments**, tick `pypi`, then **Approve and deploy**. The workflow then makes the GitHub release from the release notes.
+3. Tag `main` with `v<version>` and push the tag. The Release workflow starts. In the repo's Actions tab, open the "Release" run; when it reaches "Build and publish to PyPI", click **Review deployments**, tick `pypi`, then **Approve and deploy**. The workflow then makes the GitHub release from the release notes, with the same wheel and source archive attached. Since 0.3.1, PyPI and GitHub both keep signed records (attestations) that the release workflow built those files; check one with `gh attestation verify <file> --repo lookfirst-dev/lookfirst`.
 4. People update with `uv tool upgrade lookfirst`. The plugin updates from GitHub when people update it in Claude Code.
 
 The release workflow refuses to publish when the tag doesn't match `pyproject.toml` or the release notes are missing.

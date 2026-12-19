@@ -1,6 +1,6 @@
 # lookfirst 0.3.1
 
-GuardDog now finishes on big projects. Update with `uv tool upgrade lookfirst`.
+GuardDog now finishes on big projects, and releases can be verified. Update with `uv tool upgrade lookfirst`.
 
 lookfirst lowers risk; it doesn't guarantee safety.
 
@@ -13,9 +13,19 @@ lookfirst lowers risk; it doesn't guarantee safety.
 - **If one of the runs doesn't finish,** the others' results still count, and the report says GuardDog didn't finish part of the code.
 - GuardDog's results never change the verdict. The seven repos above now get its usual note, such as "GuardDog found 5 code patterns that malware also uses".
 
+## Releases you can verify
+
+- **Every file of this release carries signed records of how it was built.** PyPI keeps attestations for the wheel and the source archive, and GitHub keeps a build attestation for each. Both say the files were built by this repo's release workflow from the tagged commit. lookfirst looks for the same records when it checks other people's packages.
+- **The GitHub release has the same two files attached** as PyPI, so you can download either and compare. To check a file:
+
+  ```bash
+  gh attestation verify lookfirst-0.3.1-py3-none-any.whl --repo lookfirst-dev/lookfirst
+  ```
+
 ## README
 
 - **"What it doesn't check" now says that very big projects are only partly read:** repos too big to download whole, and GuardDog on projects with thousands of code files.
+- **"Official sources" says how to check a release's files** with `gh attestation verify`.
 
 ## Measured
 
